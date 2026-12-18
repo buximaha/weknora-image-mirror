@@ -1,0 +1,60 @@
+name: Export WeKnora image tarballs
+
+on:
+  workflow_dispatch:
+    inputs:
+      weknora_version:
+        description: "WeKnora version tag"
+        required: true
+        default: "v0.9.1"
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pull and export images
+        env:
+          VER: ${{ inputs.weknora_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          items=(
+            "ui|wechatopenai/weknora-ui:${VER}"
+            "app|wechatopenai/weknora-app:${VER}"
+            "docreader|wechatopenai/weknora-docreader:${VER}"
+            "paradedb|paradedb/paradedb:v0.25.11-pg17"
+            "redis|redis:7.0-alpine"
+          )
+          for item in "${items[@]}"; do
+            name="${item%%|*}"
+            img="${item#*|}"
+            echo "=== exporting $name ($img) ==="
+            docker pull "$img"
+            f="out/weknora-${name}.tar.gz"
+            docker save "$img" | gzip -1 > "$f"
+            docker rmi "$img" >/dev/null 2>&1 || true
+            size=$(stat -c%s "$f")
+            echo "$f size=$size bytes"
+            if [ "$size" -gt 1900000000 ]; then
+              split -b 1700M -d -a 2 "$f" "$f.part"
+              rm -f "$f"
+            fi
+          done
+          ls -lh out
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VER: ${{ inputs.weknora_version }}
+        run: |
+          set -euo pipefail
+          TAG="weknora-offline-${VER}"
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" out/* \
+            --title "WeKnora ${VER} offline image tarballs" \
+            --notes "Load with: docker load -i weknora-xxx.tar.gz (linux/amd64)"
