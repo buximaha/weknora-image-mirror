@@ -1,0 +1,42 @@
+name: Mirror WeKnora images to GHCR
+
+on:
+  workflow_dispatch:
+    inputs:
+      weknora_version:
+        description: "WeKnora version tag"
+        required: true
+        default: "v0.9.1"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    env:
+      WEKNORA_VERSION: ${{ inputs.weknora_version }}
+    steps:
+      - name: Login to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Pull from Docker Hub and push to GHCR
+        run: |
+          set -euo pipefail
+          OWNER="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          push_one() {
+            SRC="$1"
+            DST="$2"
+            echo "===== $SRC -> $DST ====="
+            docker pull "$SRC"
+            docker tag "$SRC" "$DST"
+            docker push "$DST"
+            docker rmi "$DST" "$SRC" >/dev/null 2>&1 || true
+          }
+          push_one "wechatopenai/weknora-ui:${WEKNORA_VERSION}" "ghcr.io/${OWNER}/weknora-ui:${WEKNORA_VERSION}"
+          push_one "wechatopenai/weknora-app:${WEKNORA_VERSION}" "ghcr.io/${OWNER}/weknora-app:${WEKNORA_VERSION}"
+          push_one "wechatopenai/weknora-docreader:${WEKNORA_VERSION}" "ghcr.io/${OWNER}/weknora-docreader:${WEKNORA_VERSION}"
+          push_one "paradedb/paradedb:v0.25.11-pg17" "ghcr.io/${OWNER}/weknora-paradedb:v0.25.11-pg17"
+          push_one "redis:7.0-alpine" "ghcr.io/${OWNER}/weknora-redis:7.0-alpine"
+          echo "ALL DONE"
